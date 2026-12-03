@@ -27,19 +27,26 @@ const MAX_FIX_ATTEMPTS = 3;
 // CONFIRMED via a real captured multilanguage array on a live question:
 // ["Python", "Java", "Java17", "Java21", "C++", "C"] — the versioned Java
 // variants are "Java17"/"Java21" (no space, no parentheses), not the
-// "Java (17)" style guessed earlier. This is the exact, complete, only set —
-// no other variants (Java11, "C (17)", etc.) are supported.
-const LANGUAGES = ['Python', 'Java', 'Java17', 'Java21', 'C++', 'C'];
+// "Java (17)" style guessed earlier. "Python3.12" follows the same naming
+// (no space) — it must match the portal's own language name exactly. No other
+// variants (Java11, "C (17)", etc.) are supported.
+const LANGUAGES = ['Python', 'Python3.12', 'Java', 'Java17', 'Java21', 'C++', 'C'];
 
 // "Java", "Java17", "Java21" aren't different languages — they're JVM
 // version tags for the SAME language, and older Java source is virtually
-// always valid as-is on a newer JVM. Asking the AI to "translate" between
-// these anyway doesn't modernize anything useful — it just introduces real
-// bugs while doing it. Skip AI translation entirely for this case and copy
-// the source verbatim — faster, and zero risk of this class of bug.
-const JAVA_FAMILY = new Set(['java', 'java17', 'java21']);
-function sameJavaFamily(a, b) {
-  return JAVA_FAMILY.has(String(a || '').toLowerCase()) && JAVA_FAMILY.has(String(b || '').toLowerCase());
+// always valid as-is on a newer JVM. Same for "Python" / "Python3.12".
+// Asking the AI to "translate" between these anyway doesn't modernize
+// anything useful — it just introduces real bugs while doing it. Skip AI
+// translation entirely for this case and copy the source verbatim — faster,
+// and zero risk of this class of bug.
+const LANGUAGE_FAMILIES = [
+  new Set(['java', 'java17', 'java21']),
+  new Set(['python', 'python3.12'])
+];
+function sameLanguageFamily(a, b) {
+  const x = String(a || '').toLowerCase();
+  const y = String(b || '').toLowerCase();
+  return LANGUAGE_FAMILIES.some(fam => fam.has(x) && fam.has(y));
 }
 
 // The one solution marked "Best Solution" on the portal for this question
@@ -361,7 +368,7 @@ export default function SolutionManagerPage() {
     const signal = externalSignal || (ownController && ownController.signal);
     setGen(prev => ({ ...prev, [q.id]: { ...prev[q.id], loading: true, error: null, stopped: false, pushed: false, pushError: null, runResult: null, runError: null, fixAttempt: 0 } }));
     try {
-      if (sameJavaFamily(best.language, targetLanguage)) {
+      if (sameLanguageFamily(best.language, targetLanguage)) {
         setGen(prev => ({ ...prev, [q.id]: {
           ...prev[q.id], code: best.code, language: targetLanguage, loading: false, error: null,
           hasSnippet: best.hasSnippet, header: best.header, footer: best.footer, codeStub: best.codeStub

@@ -7,7 +7,7 @@ import {
 import { useApp } from '../../context/AppContext';
 import { getTestQuestions, searchTests, resolveQBNames, getQBQuestions, pushSolution } from '../../lib/qbforge/examlyAPI';
 
-const LANGUAGES = ['Python', 'Java', 'Java17', 'Java21', 'C++', 'C'];
+const LANGUAGES = ['Python', 'Python3.12', 'Java', 'Java17', 'Java21', 'C++', 'C'];
 
 // Every language this question already has a solution for, with its code and
 // whether it's marked best — same shape/logic as Solution Manager's own

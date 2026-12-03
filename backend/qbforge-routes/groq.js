@@ -93,11 +93,29 @@ function isNetworkError(err) {
 // roughly matching MODEL's capability above.
 var OPENROUTER_MODEL = 'nvidia/nemotron-3-super-120b-a12b:free';
 
-function openRouterCall(messages, maxTokens) {
-  var key = process.env.OPENROUTER_API_KEY;
-  if (!key || key.indexOf('xxx') !== -1 || key.length < 20) {
-    return Promise.resolve({ ok: false, error: 'no OPENROUTER_API_KEY configured' });
-  }
+// OPENROUTER_API_KEY may hold several comma-separated keys (e.g. from
+// several free-tier accounts) instead of just one — each account's own free
+// quota is separate, so rotating across them stretches how much this app can
+// do before hitting a real, all-accounts-exhausted stop. A single key still
+// works exactly as before (a list of one).
+function openRouterKeys() {
+  return String(process.env.OPENROUTER_API_KEY || '')
+    .split(',')
+    .map(function(k) { return k.trim(); })
+    .filter(function(k) { return k && k.indexOf('xxx') === -1 && k.length >= 20; });
+}
+
+// A key-specific limit — rate limit (429) or out of credits/quota (402) —
+// worth trying the NEXT key for. Anything else (bad request, model error,
+// network issue) would fail identically on every other key too, so it's
+// reported immediately instead of burning through the whole list for
+// nothing.
+function isKeyExhausted(err) {
+  var status = err.response && err.response.status;
+  return status === 429 || status === 402;
+}
+
+function openRouterCallWithKey(messages, maxTokens, key) {
   return axios.post('https://openrouter.ai/api/v1/chat/completions', {
     model: OPENROUTER_MODEL,
     messages: messages,
@@ -114,8 +132,29 @@ function openRouterCall(messages, maxTokens) {
   }).catch(function(err) {
     var status = err.response && err.response.status;
     var detail = (err.response && err.response.data && err.response.data.error && err.response.data.error.message) || err.message;
-    return { ok: false, error: (status || '') + ' ' + detail };
+    return { ok: false, error: (status || '') + ' ' + detail, exhausted: isKeyExhausted(err) };
   });
+}
+
+function openRouterCall(messages, maxTokens) {
+  var keys = openRouterKeys();
+  if (!keys.length) {
+    return Promise.resolve({ ok: false, error: 'no OPENROUTER_API_KEY configured' });
+  }
+
+  function tryKey(i) {
+    console.log('[OPENROUTER] trying key ' + (i + 1) + '/' + keys.length);
+    return openRouterCallWithKey(messages, maxTokens, keys[i]).then(function(result) {
+      if (result.ok) return result;
+      var isLast = i >= keys.length - 1;
+      if (result.exhausted && !isLast) {
+        console.log('[OPENROUTER] key ' + (i + 1) + '/' + keys.length + ' exhausted (' + result.error + ') — trying next key');
+        return tryKey(i + 1);
+      }
+      return result;
+    });
+  }
+  return tryKey(0);
 }
 
 // Tries the primary Groq call first; on ANY failure, automatically falls
@@ -326,7 +365,7 @@ router.post('/translate-solution', function(req, res) {
   // ONE-element tuple prints with a trailing comma ("(56,)"), 2+ elements
   // don't ("(3, 6, 9)"). Calling this out at translation time, not just
   // when the auto-fix loop catches it after the fact.
-  var containerReprHint = /^python$/i.test(fromLanguage)
+  var containerReprHint = /^python/i.test(fromLanguage)
     ? 'If the original code prints a tuple/list/dict/set directly, replicate Python\'s exact textual quirks in the ' +
       'new language\'s output, not just a natural-looking equivalent: a ONE-element tuple prints with a trailing ' +
       'comma before the closing parenthesis (e.g. "(56,)"), while a tuple with 2+ elements does NOT (e.g. "(3, 6, 9)"); ' +
